@@ -272,8 +272,6 @@ impl Compiler {
                 *labels.get_mut(label).expect("Label not found") += self.instructions.len();
             }
 
-            println!("Captures self: {}", function.captures_self);
-
             functions.push(Function {
                 module_id: None,
                 argument_count: function.argument_count,

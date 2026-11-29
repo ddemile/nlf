@@ -519,7 +519,6 @@ pub fn step(vm: &mut VM) -> bool {
         }
         Op::Add => {
             if matches!(stack.peek(0), Some(Value::Float(_))) && matches!(stack.peek(1), Some(Value::Float(_))) {
-                println!("Optimized");
                 unsafe {
                     frame.ip -= 1;
                     modules.get_unchecked_mut(frame.module_id).code[frame.ip] = Op::AddFloat;
@@ -541,7 +540,6 @@ pub fn step(vm: &mut VM) -> bool {
         Op::AddFloat => {
             let value_b = stack.pop();
             let Value::Float(b) = value_b else {
-                println!("Unoptimized");
                 frame.ip -= 1;
                 unsafe { modules.get_unchecked_mut(frame.module_id).code[frame.ip] = Op::Add }
                 stack.push(value_b);
@@ -550,7 +548,6 @@ pub fn step(vm: &mut VM) -> bool {
 
             let value_a = stack.pop();
             let Value::Float(a) = value_a else {
-                println!("Unoptimized");
                 frame.ip -= 1;
                 unsafe { modules.get_unchecked_mut(frame.module_id).code[frame.ip] = Op::Add }
                 stack.push(value_a);
@@ -835,7 +832,6 @@ pub fn step(vm: &mut VM) -> bool {
             vm.frames.pop();
         }
         Op::MakeClosure(reference) => {
-            // println!("Heap size: {:.2} MB", vm.heap.get_size() as f64 / 1000000.0);
             match reference {
                 FunctionRef::Id(fn_id) => {
                     let function = &module.functions[fn_id.0];
@@ -1158,15 +1154,8 @@ pub fn execute(loader: LoaderRef, modules: Vec<ModuleData>, excution_info: Execu
         loader: Rc::downgrade(&loader.0)
     };
 
-    if cfg!(not(target_arch = "wasm32")) {
-        let start = Instant::now();
-        run(&mut vm);
-        let end = start.elapsed();
-        println!("{end:.2?}");
-    } else {
-        run(&mut vm);
-    }
-    
+    run(&mut vm);
+
     assert!(vm.stack.0.len() == 0, "Stack is not empty")
 }
 
