@@ -73,6 +73,10 @@ impl ValueStack {
 
         closure_id
     }
+
+    fn peek(&mut self, index: usize) -> Option<&Value> {
+        self.0.get(self.0.len() - 1 - index)
+    }
 }
 
 struct ValueUtils;
@@ -201,6 +205,7 @@ pub enum Op {
     StoreUpvalue(usize),
     LoadUpvalue(usize),
     Add,
+    AddFloat,
     Sub,
     Mul,
     Div,
@@ -513,6 +518,15 @@ pub fn step(vm: &mut VM) -> bool {
             stack.pop();
         }
         Op::Add => {
+            if matches!(stack.peek(0), Some(Value::Float(_))) && matches!(stack.peek(1), Some(Value::Float(_))) {
+                println!("Optimized");
+                unsafe {
+                    frame.ip -= 1;
+                    modules.get_unchecked_mut(frame.module_id).code[frame.ip] = Op::AddFloat;
+                    return false;
+                }
+            }
+
             let b = stack.pop();
             let a = stack.pop();
 
@@ -523,6 +537,28 @@ pub fn step(vm: &mut VM) -> bool {
             };
 
             stack.push(context.call(&prototype.operators[Operation::Addition as usize].expect("Operation not implemented"), vec![a, b]).expect("Addition failed"));
+        }
+        Op::AddFloat => {
+            let value_b = stack.pop();
+            let Value::Float(b) = value_b else {
+                println!("Unoptimized");
+                frame.ip -= 1;
+                unsafe { modules.get_unchecked_mut(frame.module_id).code[frame.ip] = Op::Add }
+                stack.push(value_b);
+                return false;
+            };
+
+            let value_a = stack.pop();
+            let Value::Float(a) = value_a else {
+                println!("Unoptimized");
+                frame.ip -= 1;
+                unsafe { modules.get_unchecked_mut(frame.module_id).code[frame.ip] = Op::Add }
+                stack.push(value_a);
+                stack.push(value_b);
+                return false;   
+            };
+
+            stack.push(Value::Float(a + b));
         }
         Op::Sub => {
             let b = stack.pop();
