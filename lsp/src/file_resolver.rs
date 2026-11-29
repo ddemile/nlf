@@ -1,8 +1,7 @@
-use std::{collections::HashMap, env, fs, hash::Hash, path::{Path, PathBuf}, rc::Rc, str::FromStr};
+use std::{collections::HashMap, env, hash::Hash, path::{Path, PathBuf}, rc::Rc};
 
-use nlf_core::{compiler::resolvers::{FileSystemModuleResolver, ModuleResolver}, lexer, loader::{self, ModuleKind, ModuleSource}, manifest::search_manifest, parser::{self, Statement, StatementKind}, type_experiments::{AbstractType, ProgramContext, TypeAllocator, TypeCollector, type_program}};
+use nlf_core::{compiler::resolvers::{FileSystemModuleResolver, ModuleResolver}, lexer, parser::{self, Statement, StatementKind}, type_experiments::{AbstractType, ProgramContext, TypeAllocator, TypeCollector, type_program}};
 use parking_lot::RwLock;
-use serde::de;
 use tower_lsp::lsp_types::{TextDocumentItem, Url};
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,7 +40,7 @@ impl DocumentStore {
     pub fn debug(&self) -> Vec<String> {
         let mut vec = vec![];
 
-        for (id, file) in self.file_store.read().map.iter() {
+        for (_id, file) in self.file_store.read().map.iter() {
             let mut dependencies = vec![];
 
             for dep in file.dependencies.iter() {

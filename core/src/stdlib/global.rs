@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use nlf_macros::global;
-use nlf_shared::{errors::LanguageResult, indexmap::IndexMap, vm::{Object, VMContext, Value}};
+use nlf_shared::{errors::LanguageResult, indexmap::IndexMap, vm::{NativeFunction, Object, VMContext, Value}};
 
 use crate::stdlib::MODULE_TABLE;
 
@@ -43,12 +43,16 @@ fn binding(name: String, context: VMContext) -> LanguageResult<Value> {
     let mut map: IndexMap<String, Value> = IndexMap::new();
 
     for (key, value) in module_map {
-        let function_id = context.heap().allocate_native_function(value);
+        let function_id = context.heap().allocate_native_function(NativeFunction {
+            func: value,
+            pass_self: false,
+            self_value: None
+        });
 
         map.insert(key.to_string(), Value::Native(function_id));
     }
 
-    let object_id = context.heap().allocate_object(Object { map });
+    let object_id = context.heap().allocate_object(Object { map, class_id: None });
 
     Ok(Value::Object(object_id))
 }
@@ -102,12 +106,18 @@ fn addon(path: String, context: VMContext) -> LanguageResult<Value> {
     let mut map: IndexMap<String, Value> = IndexMap::new();
 
     for (name, function) in addon.functions {
-        let func = Value::Native(context.heap().allocate_native_function(function));
+        use nlf_shared::vm::NativeFunction;
+
+        let func = Value::Native(context.heap().allocate_native_function(NativeFunction {
+            func: function,
+            pass_self: false,
+            self_value: None
+        }));
 
         map.insert(name, func);
     }
 
-    Ok(Value::Object(context.heap().allocate_object(Object { map })))
+    Ok(Value::Object(context.heap().allocate_object(Object { map, class_id: None })))
 }
 
 #[global]

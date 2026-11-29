@@ -41,7 +41,8 @@ pub struct AbstractFunction {
     upvalue_descriptors: Vec<UpvalueDescriptor>,
     labels: Vec<String>,
     argument_count: usize, 
-    locals: Vec<VariableKind>
+    locals: Vec<VariableKind>,
+    captures_self: bool
 }
 
 #[derive(Clone)]
@@ -203,7 +204,7 @@ impl Compiler {
     }
 
     pub fn begin_function(&mut self, upvalue_descriptors: Vec<UpvalueDescriptor>, locals: Vec<VariableKind>) {
-        self.begin_function_with(AbstractFunction { instructions: vec![], completed: false, upvalue_descriptors, labels: vec![], argument_count: 0, locals });
+        self.begin_function_with(AbstractFunction { instructions: vec![], completed: false, upvalue_descriptors, labels: vec![], argument_count: 0, locals, captures_self: false });
     }
 
     pub fn end_function(&mut self) -> usize {
@@ -271,13 +272,16 @@ impl Compiler {
                 *labels.get_mut(label).expect("Label not found") += self.instructions.len();
             }
 
+            println!("Captures self: {}", function.captures_self);
+
             functions.push(Function {
                 module_id: None,
                 argument_count: function.argument_count,
                 local_count: function.locals.len(),
                 code_offset: self.instructions.len(),
                 upvalue_descriptors: function.upvalue_descriptors.clone(),
-                locals: function.locals.clone()
+                locals: function.locals.clone(),
+                captures_self: function.captures_self
             });
 
             self.instructions.append(&mut function.instructions);
@@ -545,7 +549,8 @@ pub fn compile_statement(statement: &IRStatement, compiler: &mut Compiler) {
                 labels: vec![],
                 upvalue_descriptors: constructor_info.upvalue_descriptors.clone(),
                 argument_count: arguments.len(),
-                locals: constructor_info.locals.clone()
+                locals: constructor_info.locals.clone(),
+                captures_self: false
             });
 
             for field in fields.iter().rev() {
@@ -560,26 +565,26 @@ pub fn compile_statement(statement: &IRStatement, compiler: &mut Compiler) {
             compiler.emit(Op::BuildObject(fields.len()));
             compiler.emit(Op::Store(SELF_SLOT));
             
-            for method in instance_methods.iter().rev() {
-                let Statement { kind: StatementKind::Method { name, arguments, block }, .. } = method else {
-                    unreachable!()
-                };
+            // for method in instance_methods.iter().rev() {
+            //     let Statement { kind: StatementKind::Method { name, arguments, block }, .. } = method else {
+            //         unreachable!()
+            //     };
 
-                if name == class_name {
-                    continue;
-                }
+            //     if name == class_name {
+            //         continue;
+            //     }
 
-                let method_info = class_info.methods.get(name).unwrap();
+            //     let method_info = class_info.methods.get(name).unwrap();
 
-                // Load self, load method name, make method closure, bind self to it, write the method to self
-                compiler.emit(Op::Load(SELF_SLOT));
-                compiler.string_constant(name);
+            //     // Load self, load method name, make method closure, bind self to it, write the method to self
+            //     compiler.emit(Op::Load(SELF_SLOT));
+            //     compiler.string_constant(name);
 
-                compile_function(method_info, arguments, block, compiler);
-                compiler.emit(Op::Load(SELF_SLOT));
-                compiler.emit(Op::BindSelf);
-                compiler.emit(Op::WriteProperty);
-            }
+            //     compile_function(method_info, arguments, block, compiler);
+            //     compiler.emit(Op::Load(SELF_SLOT));
+            //     compiler.emit(Op::BindSelf);
+            //     compiler.emit(Op::WriteProperty);
+            // }
             
             if let Some(Statement { kind: StatementKind::Method { block, .. }, .. }) = constructor {
                 compile_block(block, compiler);
@@ -604,6 +609,28 @@ pub fn compile_statement(statement: &IRStatement, compiler: &mut Compiler) {
                 compiler.emit(Op::Load(variable.slot));
                 compiler.string_constant(name);
                 compile_function(method_info, arguments, block, compiler);
+                compiler.emit(Op::WriteProperty);
+            }
+
+            for method in instance_methods.iter().rev() {
+                let Statement { kind: StatementKind::Method { name, arguments, block }, .. } = method else {
+                    unreachable!()
+                };
+
+                if name == class_name {
+                    continue;
+                }
+
+                let method_info = class_info.methods.get(name).unwrap();
+
+                // Load self, load method name, make method closure, bind self to it, write the method to self
+                compiler.emit(Op::Load(variable.slot));
+                compiler.string_constant("prototype");
+                compiler.emit(Op::ReadProperty);
+                compiler.string_constant(name);
+
+                compile_function(method_info, arguments, block, compiler);
+
                 compiler.emit(Op::WriteProperty);
             }
         }
@@ -641,9 +668,11 @@ pub fn compile_expression(expression: &Expression, usage: ValueUsage, compiler: 
 
                     let string_id = compiler.pre_allocate_string(string.to_string());
 
-                    compiler.emit(Op::LoadNative(string_id));
+                    compiler.emit(Op::LoadGlobal(string_id));
                 }
                 LiteralExpressionKind::Object(map) => {
+                    let constant_id = compiler.constant(Value::Void);
+                    compiler.emit(Op::Const(constant_id));
                     for (key, value) in map.iter().rev() {
                         compiler.string_constant(key);
                         compile_expression(value, ValueUsage::Needed, compiler);
@@ -804,6 +833,9 @@ pub fn compile_expression(expression: &Expression, usage: ValueUsage, compiler: 
                         VariableKind::Upvalue => {
                             compiler.emit(Op::StoreUpvalue(var_ref.slot));
                         }
+                        VariableKind::Global => {
+                            panic!("Storing a global variable is unsupported")
+                        }
                     }
                     return
                 }
@@ -830,13 +862,16 @@ pub fn compile_expression(expression: &Expression, usage: ValueUsage, compiler: 
 }
 
 fn compile_function(function_info: &FunctionInfo, arguments: &Vec<VariableRef>, block: &IRBlock, compiler: &mut Compiler) {
+    let captures_self = arguments.first().map(|argument| matches!(argument.name, Some("self"))).unwrap_or(false);
+
     let abstract_function = AbstractFunction {
         completed: false,
         instructions: vec![],
         upvalue_descriptors: function_info.upvalue_descriptors.to_vec(),
         labels: vec![],
         argument_count: arguments.len(),
-        locals: function_info.locals.to_vec()
+        locals: function_info.locals.to_vec(),
+        captures_self
     };
 
     compiler.begin_function_with(abstract_function);
@@ -860,6 +895,9 @@ fn store_variable_ref(var_ref: &VariableRef, compiler: &mut Compiler) {
         VariableKind::Upvalue => {
             compiler.emit(Op::StoreCaptured(var_ref.slot));
         }
+        VariableKind::Global => {
+            panic!("Storing a global variable is unsupported")
+        }
     }
 }
 
@@ -870,6 +908,10 @@ fn load_variable_ref(var_ref: &VariableRef, compiler: &mut Compiler) {
         }
         VariableKind::Upvalue => {
             compiler.emit(Op::LoadUpvalue(var_ref.slot));
+        }
+        VariableKind::Global => {
+            let string_id = compiler.pre_allocate_string(var_ref.name.clone().unwrap());
+            compiler.emit(Op::LoadGlobal(string_id));
         }
     }
 }

@@ -1,6 +1,6 @@
 use std::{env, path::Path, rc::Rc};
 
-use nlf_core::{compiler::resolvers::{FileSystemModuleResolver, ModuleResolver}, loader::Loader, manifest::{ManifestSearchResult, search_manifest}, package_manager::{create_project, install_packages, publish_package}, vm};
+use nlf_core::{compiler::resolvers::{FileSystemModuleResolver, ModuleResolver}, loader::Loader, manifest::{ManifestSearchResult, search_manifest}, package_manager::{create_project, install_packages, publish_package}, vm::{self}};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -35,7 +35,6 @@ enum Commands {
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-
     if let Some(command) = cli.command {
         match command {
             #[cfg(not(target_arch = "wasm32"))]

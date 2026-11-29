@@ -304,7 +304,8 @@ pub enum LiteralExpressionKind {
 #[derive(Serialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum VariableKind {
     Local,
-    Upvalue
+    Upvalue,
+    Global
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq, Hash)]

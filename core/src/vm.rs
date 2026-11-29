@@ -1,11 +1,11 @@
 use std::{cell::RefCell, collections::{HashMap, HashSet}, ptr::NonNull, rc::{Rc, Weak}, time::Instant};
 
-use nlf_shared::indexmap::IndexMap;
+use nlf_shared::{indexmap::IndexMap, prototypes::{Method, Operation}};
 use serde::Serialize;
 use smallvec::SmallVec;
 use inline_colorization::*;
 
-use crate::{compiler::{Import, ImportKind}, errors::{LanguageResult, RuntimeError}, loader::{EntryPoint, Loader, LoaderRef}, parser::VariableKind, stdlib::{self, NativeFunctionType}, vm::{format::FormatOptions, prototypes::{ARRAY_PROTOTYPE, Method, NUMBER_PROTOTYPE, OBJECT_PROTOTYPE, Operation, Prototype, STRING_PROTOTYPE}}};
+use crate::{compiler::{Import, ImportKind}, errors::{LanguageResult, RuntimeError}, loader::{EntryPoint, Loader, LoaderRef}, parser::VariableKind, stdlib, vm::{format::FormatOptions, prototypes::{ARRAY_PROTOTYPE, NUMBER_PROTOTYPE, OBJECT_PROTOTYPE, STRING_PROTOTYPE}}};
 
 pub use nlf_shared::vm::*;
 
@@ -100,7 +100,7 @@ impl ValueUtils {
                 })
             },
             Value::Class(_) => format!("class {{}}"),
-            Value::Method(_) => format!("fn {{ method code }}"),
+            Value::Prototype(_) => format!("Prototype {{}}"),
             Value::Void => format!("Void"),
         }
     }
@@ -116,19 +116,78 @@ impl ValueUtils {
             Value::Object(_) => Self::to_string(value, heap),
             Value::Array(_) => Self::to_string(value, heap),
             Value::Class(_) => Self::to_string(value, heap),
-            Value::Method(_) => Self::to_string(value, heap),
+            Value::Prototype(_) => Self::to_string(value, heap),
             Value::Void => Self::to_string(value, heap),
         }
     }
 
-    fn get_prototype<'a>(value: &'a Value, _heap: &Heap) -> &'a dyn Prototype {
-        match value {
-            Value::Object(_) => &*OBJECT_PROTOTYPE,
-            Value::Array(_) => &*ARRAY_PROTOTYPE,
-            Value::String(_) => &*STRING_PROTOTYPE,
-            Value::Float(_) => &*NUMBER_PROTOTYPE,
+    fn get_prototype<'a>(value: &'a Value, heap: &mut Heap) -> RuntimeProtoype {
+        let class_name = match value {
+            Value::Object(_) => "Object",
+            Value::Array(_) => "Array",
+            Value::String(_) => "String",
+            Value::Float(_) => "Float",
             _ => todo!()
+        };
+
+        if let Some(class_id) = heap.fetched_globals.get(class_name) {
+            return heap.classes[*class_id].prototype.clone()
         }
+
+        let prototype = match class_name {
+            "Object" => &*OBJECT_PROTOTYPE,
+            "Array" => &*ARRAY_PROTOTYPE,
+            "String" => &*STRING_PROTOTYPE,
+            "Float" => &*NUMBER_PROTOTYPE,
+            _ => todo!()
+        };
+
+        let methods = prototype.methods.iter().map(|(name, func)| {
+            let value = match func {
+                Method::BuiltIn(native_function) => {
+                    let function_id = heap.allocate_native_function(*native_function);
+
+                    Value::Native(function_id)
+                }
+                Method::Local(closure_id) => {
+                    Value::Closure(*closure_id)
+                }
+            };
+
+            (name.clone(), value)
+        }).collect();
+
+        let operators = prototype.operators.iter().map(|func| {
+            let value = func.as_ref().map(|func| match func {
+                Method::BuiltIn(native_function) => {
+                    let function_id = heap.allocate_native_function(*native_function);
+
+                    Value::Native(function_id)
+                }
+                Method::Local(closure_id) => {
+                    Value::Closure(*closure_id)
+                }
+            });
+
+            value
+        }).collect();
+
+        let runtime_prototype = RuntimeProtoype {
+            methods,
+            operators
+        };
+
+        let class = Class {
+            constructor_id: 0,
+            static_fields: Default::default(),
+            prototype: runtime_prototype.clone()
+        };
+
+        let class_id = heap.allocate_class(class);
+
+        heap.fetched_globals.insert(class_name.to_string(), class_id);
+
+        runtime_prototype
     }
 }
 
@@ -162,7 +221,6 @@ pub enum Op {
     Call(usize),
     Return,
     MakeClosure(FunctionRef),
-    BindSelf,
     BuildString(usize),
     BuildObject(usize),
     BuildArray(usize),
@@ -170,7 +228,7 @@ pub enum Op {
     ReadProperty,
     WriteProperty,
     Import(HeapIndex),
-    LoadNative(usize),
+    LoadGlobal(usize),
     Dup,
     Halt
 }
@@ -182,8 +240,9 @@ pub struct Heap {
     pub arrays: Vec<Array>,
     pub closures: Vec<Closure>,
     pub classes: Vec<Class>,
-    pub native_functions: Vec<NativeFunctionType>,
-    pub methods: Vec<Method>
+    pub native_functions: Vec<NativeFunction>,
+    
+    pub fetched_globals: HashMap<String, HeapIndex>
 }
 
 impl Heap {
@@ -191,13 +250,6 @@ impl Heap {
     pub fn allocate_closure(&mut self, closure: Closure) -> usize {
         let id = self.closures.len();
         self.closures.push(closure);
-        id
-    }
-
-    #[inline(always)]
-    pub fn allocate_method(&mut self, method: Method) -> usize {
-        let id = self.methods.len();
-        self.methods.push(method);
         id
     }
 
@@ -258,7 +310,6 @@ impl Heap {
         total += self.arrays.len() * size_of::<Array>();
         total += self.classes.len() * size_of::<Class>();
         total += self.closures.len() * size_of::<Closure>();
-        total += self.methods.len() * size_of::<Method>();
         total += self.native_functions.len() * size_of::<NativeFunctionType>();
         total += self.objects.len() * size_of::<Object>();
         total += self.strings.len() * size_of::<String>();
@@ -297,7 +348,7 @@ impl AbstractHeap for Heap {
     }
 
     #[inline(always)]
-    fn allocate_native_function(&mut self, native_function: NativeFunctionType) -> usize {
+    fn allocate_native_function(&mut self, native_function: NativeFunction) -> usize {
         let id = self.native_functions.len();
         self.native_functions.push(native_function);
         id
@@ -329,7 +380,7 @@ impl AbstractHeap for Heap {
     }
 
     #[inline(always)]
-    fn get_native_function(&self, native_function_id: usize) -> NativeFunctionType {
+    fn get_native_function(&self, native_function_id: usize) -> NativeFunction {
         self.native_functions[native_function_id]
     }
 }
@@ -376,7 +427,7 @@ pub struct Closure {
     module_id: usize,
     function_id: usize,
     upvalues: Vec<UpvalueRef>,
-    self_value: Value
+    self_value: Option<Value>
 }
 
 pub struct Frame {
@@ -406,7 +457,8 @@ pub struct Function {
     pub local_count: usize,
     pub code_offset: usize,
     pub upvalue_descriptors: Vec<UpvalueDescriptor>,
-    pub locals: Vec<VariableKind>
+    pub locals: Vec<VariableKind>,
+    pub captures_self: bool
 }
 
 #[derive(Debug)]
@@ -464,37 +516,61 @@ pub fn step(vm: &mut VM) -> bool {
             let b = stack.pop();
             let a = stack.pop();
 
-            let prototype = ValueUtils::get_prototype(&a, &vm.heap);
+            let prototype = ValueUtils::get_prototype(&a, &mut vm.heap);
 
             let mut context = VMContext {
                 vm: NonNull::new(vm_ptr).unwrap()
             };
-            
-            stack.push(prototype.operate(Operation::Addition, &a, &b, &mut context).expect("Addition failed"));
+
+            stack.push(context.call(&prototype.operators[Operation::Addition as usize].expect("Operation not implemented"), vec![a, b]).expect("Addition failed"));
         }
         Op::Sub => {
-            let b = stack.pop_float();
-            let a = stack.pop_float();
+            let b = stack.pop();
+            let a = stack.pop();
             
-            stack.push(Value::Float(a - b));
+            let prototype = ValueUtils::get_prototype(&a, &mut vm.heap);
+
+            let mut context = VMContext {
+                vm: NonNull::new(vm_ptr).unwrap()
+            };
+
+            stack.push(context.call(&prototype.operators[Operation::Substraction as usize].expect("Operation not implemented"), vec![a, b]).expect("Substraction failed"));
         }
         Op::Mul => {
-            let b = stack.pop_float();
-            let a = stack.pop_float();
+            let b = stack.pop();
+            let a = stack.pop();
             
-            stack.push(Value::Float(a * b));
+            let prototype = ValueUtils::get_prototype(&a, &mut vm.heap);
+
+            let mut context = VMContext {
+                vm: NonNull::new(vm_ptr).unwrap()
+            };
+
+            stack.push(context.call(&prototype.operators[Operation::Multiplication as usize].expect("Operation not implemented"), vec![a, b]).expect("Multiplication failed"));
         }
         Op::Div => {
-            let b = stack.pop_float();
-            let a = stack.pop_float();
+            let b = stack.pop();
+            let a = stack.pop();
             
-            stack.push(Value::Float(a / b));
+            let prototype = ValueUtils::get_prototype(&a, &mut vm.heap);
+
+            let mut context = VMContext {
+                vm: NonNull::new(vm_ptr).unwrap()
+            };
+
+            stack.push(context.call(&prototype.operators[Operation::Division as usize].expect("Operation not implemented"), vec![a, b]).expect("Division failed"));
         }
         Op::Mod => {
-            let b = stack.pop_float();
-            let a = stack.pop_float();
+            let b = stack.pop();
+            let a = stack.pop();
             
-            stack.push(Value::Float(a % b));
+            let prototype = ValueUtils::get_prototype(&a, &mut vm.heap);
+
+            let mut context = VMContext {
+                vm: NonNull::new(vm_ptr).unwrap()
+            };
+
+            stack.push(context.call(&prototype.operators[Operation::Modulo as usize].expect("Operation not implemented"), vec![a, b]).expect("Modulo failed"));
         }
         Op::Neg => {
             let a = stack.pop_float();
@@ -623,9 +699,10 @@ pub fn step(vm: &mut VM) -> bool {
             stack.push(Value::Float(vm.heap.get_array(array_id).vec.len() as f64));
         }
         Op::Call(argument_count) => {
+            let mut argument_count = *argument_count;
             match stack.pop() {
                 Value::Closure(closure_id) => {
-                    let closure = &vm.heap.closures[closure_id];
+                    let closure = &mut vm.heap.closures[closure_id];
 
                     let function_module = &modules[closure.module_id];
 
@@ -636,8 +713,8 @@ pub fn step(vm: &mut VM) -> bool {
                     // }
 
                     let create_argument = |index: usize, value: Value| -> Local {
-                        match function.locals[index] {
-                            VariableKind::Local => {
+                        match function.locals.get(index).expect("Too many arguments provided") {
+                            VariableKind::Local | VariableKind::Global => {
                                 Local::Value(value)
                             }
                             VariableKind::Upvalue => {
@@ -646,14 +723,24 @@ pub fn step(vm: &mut VM) -> bool {
                         }
                     };
 
+                    let self_argument = create_argument(1, if !function.captures_self {
+                        Value::Void
+                    } else if let Some(self_value) = closure.self_value {
+                        closure.self_value = None;
+                        self_value
+                    } else {
+                        argument_count -= 1; 
+                        stack.pop()
+                    });
+                    
                     let mut arguments = vec![];
-                    for i in 0..*argument_count {
+                    for i in 0..argument_count {
                         let local_index = i + 2;
                         arguments.push(create_argument(local_index, stack.pop()));
                     }
 
                     // 0: The called closure, 1: The closure self value
-                    let mut call_locals = vec![create_argument(0, Value::Closure(closure_id)), create_argument(1, closure.self_value)];
+                    let mut call_locals = vec![create_argument(0, Value::Closure(closure_id)), self_argument];
                     call_locals.append(&mut arguments);
                     call_locals.resize(function.argument_count + function.local_count, Local::Value(Value::Void));
 
@@ -664,9 +751,13 @@ pub fn step(vm: &mut VM) -> bool {
                         vm: NonNull::new(vm_ptr).unwrap()
                     };
 
-                    let global = vm.heap.native_functions[function_id];
+                    let native_function = vm.heap.native_functions[function_id];
 
-                    global(&mut context).expect("An error occured inside a native function");
+                    if let Some(self_value) = native_function.self_value && native_function.pass_self {
+                        stack.push(self_value);
+                    }
+
+                    native_function.call(&mut context).expect("An error occured inside a native function");
                 }
                 Value::Class(class_id) => {
                     let class = &vm.heap.classes[class_id];
@@ -684,7 +775,7 @@ pub fn step(vm: &mut VM) -> bool {
                     }
 
                     let mut arguments = vec![];
-                    for i in 0..*argument_count {
+                    for i in 0..argument_count {
                         let local_index = i + 2;
                         if upvalue_locals.contains(&local_index) {
                             arguments.push(Local::Value(stack.pop()));
@@ -693,19 +784,13 @@ pub fn step(vm: &mut VM) -> bool {
                         }
                     }
 
-                    let mut call_locals = vec![Local::Value(Value::Void), Local::Value(closure.self_value)];
+                    let mut call_locals = vec![Local::Value(Value::Void), Local::Value(closure.self_value.unwrap_or(Value::Void))];
                     call_locals.append(&mut arguments);
                     call_locals.resize(function.argument_count + function.local_count, Local::Value(Value::Void));
+
+                    stack.push(Value::Class(class_id));
+
                     vm.frames.push(Frame { module_id: closure.module_id, ip: function.code_offset, locals: call_locals, closure: Some(class.constructor_id), import: None });
-                }
-                Value::Method(method_id) => {
-                    let method = &vm.heap.methods[method_id];
-
-                    let mut context = VMContext {
-                        vm: NonNull::new(vm_ptr).unwrap()
-                    };
-
-                    method.call(&stack.pop(), &mut context).expect("Method execution failed");
                 }
                 _ => panic!("Failed to retrieve function")
             };
@@ -744,7 +829,7 @@ pub fn step(vm: &mut VM) -> bool {
                         module_id: frame.module_id,
                         function_id: fn_id.0,
                         upvalues,
-                        self_value: Value::Void
+                        self_value: None
                     };
                     
                     let closure_id = vm.heap.allocate_closure(closure);
@@ -753,16 +838,6 @@ pub fn step(vm: &mut VM) -> bool {
                 }
                 _ => {}
             }
-        }
-        Op::BindSelf => {
-            let self_value = stack.pop();
-            let closure_id = stack.pop_closure();
-
-            let closure = vm.heap.closures.get_mut(closure_id).expect("Closure not found");
-
-            closure.self_value = self_value;
-
-            stack.push(Value::Closure(closure_id));
         }
         Op::BuildString(string_id) => {
             let string = module.strings[*string_id].clone();
@@ -787,7 +862,12 @@ pub fn step(vm: &mut VM) -> bool {
                 map.insert(key, value);
             }
 
-            let object_id = vm.heap.allocate_object(Object { map });
+            let class_id = match stack.pop() {
+                Value::Class(id) => Some(id),
+                _ => None
+            };
+
+            let object_id = vm.heap.allocate_object(Object { map, class_id });
 
             stack.push(Value::Object(object_id));
         }
@@ -809,24 +889,10 @@ pub fn step(vm: &mut VM) -> bool {
                 panic!("Tried to build a class using a non-closure constructor")
             };
 
-            // let mut map: IndexMap<_, _> = IndexMap::new();
-
-            // for _ in 0..*static_properties {
-            //     let value = stack.pop();
-            //     let key = stack.pop();
-
-            //     let Value::String(string_id) = key else {
-            //         panic!()
-            //     };
-
-            //     let key = vm.heap.strings[string_id].clone();
-
-            //     map.insert(key, value);
-            // }
-
             let class_id = vm.heap.allocate_class(Class {
                 static_fields: IndexMap::new(),
-                constructor_id
+                constructor_id,
+                prototype: RuntimeProtoype::default()
             });
 
             stack.push(Value::Class(class_id));
@@ -840,7 +906,32 @@ pub fn step(vm: &mut VM) -> bool {
                     if let Value::String(string_id) = property {
                         let property = &vm.heap.strings[string_id];
 
-                        stack.push(*vm.heap.objects[id].get(property).expect("Property doesn't exist"));
+                        let object = &vm.heap.objects[id];
+
+                        if let Some(value) = object.get(property) {
+                            stack.push(*value);
+                            return false;
+                        } 
+                        
+                        let Some(class_id) = object.class_id else {
+                            panic!("This object is not linked to class")
+                        };
+
+                        let Some(method) = vm.heap.classes[class_id].prototype.methods.get(property) else {
+                            panic!("Property doesn't exist")
+                        };
+
+                        if let Some(Op::Call(_)) = module.code.get(frame.ip) {
+                            if let Value::Closure(closure_id) = method {
+                                let closure = &mut vm.heap.closures[*closure_id];
+                                closure.self_value = Some(Value::Object(id))
+                            } else if let Value::Native(function_id) = method {
+                                let native_function = &mut vm.heap.native_functions[*function_id];
+                                native_function.self_value = Some(Value::Object(id))
+                            }
+                        }
+                        
+                        stack.push(*method);
 
                         return false;
                     };
@@ -855,10 +946,28 @@ pub fn step(vm: &mut VM) -> bool {
                     if let Value::String(string_id) = property {
                         let property = &vm.heap.strings[string_id];
 
+                        if property == "prototype" {
+                            stack.push(Value::Prototype(id));
+                            return false;
+                        }
+
                         stack.push(*vm.heap.classes[id].static_fields.get(property).expect("Property doesn't exist"));
                         
                         return false;
                     };
+                }
+                Value::Prototype(class_id) => {
+                    if let Value::String(string_id) = property {
+                        let property = &vm.heap.strings[string_id];
+
+                        let class = &vm.heap.classes[class_id];
+
+                        let method = class.prototype.methods.get(property).expect("Property not found");
+
+                        stack.push(*method);
+
+                        return false;
+                    }
                 }
                 _ => {}
             }
@@ -867,17 +976,17 @@ pub fn step(vm: &mut VM) -> bool {
                 panic!("An object should only be indexed using a string")
             };
 
-            let property = &vm.heap.strings[string_id];
+            let property = vm.heap.strings[string_id].clone();
 
-            let prototype = ValueUtils::get_prototype(&object, &vm.heap);
+            let prototype = ValueUtils::get_prototype(&object, &mut vm.heap);
 
-            let method = prototype.get_method(property).expect(&format!("Method \"{property}\" not found"));
+            let method = prototype.methods.get(&property).expect(&format!("Method \"{property}\" not found"));
 
             if let Some(Op::Call(_)) = module.code.get(frame.ip) {
                 stack.push(object);
             }
 
-            stack.push(Value::Method(vm.heap.allocate_method(method)));
+            stack.push(*method);
         }
         Op::WriteProperty => {
             let value = stack.pop();
@@ -908,7 +1017,20 @@ pub fn step(vm: &mut VM) -> bool {
 
                     let property = &vm.heap.strings[string_id];
 
+                    if property == "prototype" {
+                        panic!("Property 'prototype' is not assignable")
+                    }
+
                     vm.heap.classes[id].static_fields.insert(property.clone(), value);
+                }
+                Value::Prototype(class_id) => {
+                    let Value::String(string_id) = property else {
+                        panic!("A class should only be indexed using a string")
+                    };
+
+                    let property = &vm.heap.strings[string_id];
+
+                    vm.heap.classes[class_id].prototype.methods.insert(property.clone(), value);
                 }
                 _ => panic!("Value not indexable")
             }
@@ -922,7 +1044,9 @@ pub fn step(vm: &mut VM) -> bool {
 
             vm.run_module(source, import);
         }
-        Op::LoadNative(string_id) => {
+        Op::LoadGlobal(string_id) => {
+            // TODO: Allow other data types
+
             let string = &module.strings[*string_id];
 
             let function_table = stdlib::FUNCTION_TABLE.lock();
@@ -968,10 +1092,9 @@ pub struct ExecutionInfo {
     pub local_count: usize
 }
 
-fn create_globals() -> Vec<NativeFunctionType> {
+fn create_globals() -> Vec<NativeFunction> {
     let function_table = stdlib::FUNCTION_TABLE.lock();
-
-    function_table.values().map(|function| *function).collect()
+    function_table.values().map(|function| NativeFunction { func: *function, pass_self: false, self_value: None }).collect()
 }
 
 pub fn execute(loader: LoaderRef, modules: Vec<ModuleData>, excution_info: ExecutionInfo) {
@@ -1140,7 +1263,7 @@ impl AbstractVMContext for VMContext {
 
                 let function = &function_module.functions[closure.function_id];
 
-                let mut call_locals = vec![Local::Value(Value::Closure(*closure_id)), Local::Value(closure.self_value)];
+                let mut call_locals = vec![Local::Value(Value::Closure(*closure_id)), Local::Value(Value::Void)];
                 call_locals.append(&mut arguments.iter().map(|value| Local::Value(*value)).collect());
                 call_locals.resize(function.argument_count + function.local_count, Local::Value(Value::Void));
 
@@ -1157,6 +1280,21 @@ impl AbstractVMContext for VMContext {
                         break;
                     }
                 }
+
+                Ok(vm.stack.pop())
+            }
+            Value::Native(function_id) => {
+                let native_function = vm.heap.native_functions[*function_id];
+
+                for argument in arguments.into_iter().rev() {
+                    vm.stack.push(argument);
+                }
+
+                if let Some(self_value) = native_function.self_value && native_function.pass_self {
+                    vm.stack.push(self_value);
+                }
+
+                native_function.call(self).expect("An error occured inside a native function");
 
                 Ok(vm.stack.pop())
             }

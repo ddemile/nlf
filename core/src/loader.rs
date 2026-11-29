@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::HashMap, env, fs, path::{Path, PathBuf}, r
 
 use ron::ser::PrettyConfig;
 
-use crate::{compiler::{self, CompileInfo, CompilerBuild, resolvers::{FileSystemModuleResolver, ModuleResolver}}, errors::LanguageResult, lexer, parser, translator::{self, TranslatorOutput}, type_experiments, vm::{self, ExecutionInfo, VM, create_vm}};
+use crate::{compiler::{self, CompileInfo, CompilerBuild, resolvers::{FileSystemModuleResolver, ModuleResolver}}, errors::LanguageResult, lexer, parser, translator::{self, TranslatorOutput}, vm::{self, ExecutionInfo, VM, create_vm}};
 
 #[derive(Debug, Clone)]
 pub enum ModuleKind {

@@ -2,6 +2,7 @@ pub mod addons;
 pub mod vm;
 pub mod errors;
 // pub mod numbers;
+pub mod prototypes;
 
 pub use indexmap;
 pub use parking_lot;

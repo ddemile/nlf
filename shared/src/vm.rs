@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 
 use crate::errors::LanguageResult;
@@ -15,7 +17,7 @@ pub enum Value {
     Object(HeapIndex),
     Array(HeapIndex),
     Class(HeapIndex),
-    Method(HeapIndex),
+    Prototype(HeapIndex),
     Void
 }
 
@@ -37,9 +39,12 @@ pub trait AbstractVMContext {
 
 pub type VMContext<'a> = &'a mut dyn AbstractVMContext;
 
+pub type NativeFunctionType = fn(VMContext) -> LanguageResult<()>;
+
 #[derive(Clone)]
 pub struct Object {
-    pub map: IndexMap<String, Value>
+    pub map: IndexMap<String, Value>,
+    pub class_id: Option<HeapIndex>
 }
 
 impl Object {
@@ -71,10 +76,34 @@ impl Array {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RuntimeProtoype {
+    pub methods: HashMap<String, Value>,
+    pub operators: Vec<Option<Value>>
+}
+
+impl RuntimeProtoype {
+
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Class {
     pub static_fields: IndexMap<String, Value>,
     pub constructor_id: HeapIndex,
+    pub prototype: RuntimeProtoype
+}
+
+#[derive(Clone, Copy)]
+pub struct NativeFunction {
+    pub func: NativeFunctionType,
+    pub pass_self: bool,
+    pub self_value: Option<Value>
+}
+
+impl NativeFunction {
+    pub fn call(self, context: VMContext) -> LanguageResult<()> {
+        (self.func)(context)
+    }
 }
 
 pub trait AbstractHeap {
@@ -82,12 +111,12 @@ pub trait AbstractHeap {
     fn allocate_object(&mut self, object: Object) -> usize;
     fn allocate_array(&mut self, array: Array) -> usize;
     fn allocate_class(&mut self, class: Class) -> usize;
-    fn allocate_native_function(&mut self, native_function: fn(&mut dyn AbstractVMContext) -> LanguageResult<()>) -> usize;
+    fn allocate_native_function(&mut self, native_function: NativeFunction) -> usize;
     
     fn get_string(&self, string_id: usize) -> &String;
     fn get_object(&self, object_id: usize) -> &Object;
     fn get_array(&self, array_id: usize) -> &Array;
     fn get_array_mut(&mut self, array_id: usize) -> &mut Array;
     fn get_class(&self, class_id: usize) -> &Class;
-    fn get_native_function(&self, native_function_id: usize) -> fn(&mut dyn AbstractVMContext) -> LanguageResult<()>;
+    fn get_native_function(&self, native_function_id: usize) -> NativeFunction;
 }

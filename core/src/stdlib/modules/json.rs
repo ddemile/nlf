@@ -35,7 +35,8 @@ fn convert_json_value(value: &JSONValue, context: VMContext) -> Value {
         },
         JSONValue::Object(object) => {
             let object = Object {
-                map: object.iter().map(|(key, value)| (key.clone(), convert_json_value(value, context))).collect()
+                map: object.iter().map(|(key, value)| (key.clone(), convert_json_value(value, context))).collect(),
+                class_id: None
             };
 
             Value::Object(context.heap().allocate_object(object))

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use lazy_static::lazy_static;
-use nlf_shared::{errors::LanguageResult, vm::VMContext};
+use nlf_shared::vm::NativeFunctionType;
 use parking_lot::Mutex;
 use rust_embed::Embed;
 
@@ -17,8 +17,6 @@ lazy_static! {
     pub static ref MODULE_TABLE: Mutex<HashMap<&'static str, HashMap<&'static str, NativeFunctionType>>> =
         Mutex::new(HashMap::new());
 }
-
-pub type NativeFunctionType = fn(VMContext) -> LanguageResult<()>;
 
 mod global;
 mod modules;

@@ -387,10 +387,13 @@ fn translate_statement(statement: ASTStatement, context: &mut Context) -> Langua
             context.enter_frame();
             context.enter_scope(ScopeKind::Function);
             context.set(&variable.value);
-            // context.set("self");
-            context.set("0_self");
+
+            if !arguments.first().map(|argument| matches!(argument.variable.value, "self")).unwrap_or(false) {
+                context.set("0_self");
+            }
+
             let inner_arguements: Vec<VariableRef> = arguments.iter().map(|arg| context.set_with_position(&arg.variable.value, (arg.variable.start, arg.variable.end))).collect();
-            // let inner_arguements: Vec<VariableRef> = arguments.iter().map(|arg| context.set(&arg.variable.value)).collect();
+            
             let block = translate_block(block, context)?;
             context.exit_scope();
             let function_info = context.exit_frame();
@@ -477,7 +480,7 @@ fn translate_statement(statement: ASTStatement, context: &mut Context) -> Langua
 
             let mut translated_methods: Vec<IRStatement> = vec![];
 
-            // We enter the constructor frame because all method closures are instanciated in the constructor
+            // We enter the constructor frame
             context.enter_frame();
 
             let constructor = methods.iter().find(|method| {
@@ -508,6 +511,10 @@ fn translate_statement(statement: ASTStatement, context: &mut Context) -> Langua
 
             context.exit_scope();
 
+            let constructor_info = context.exit_frame();
+
+            class_info.methods.insert(class_name.value.clone(), constructor_info);
+
             for method in instance_methods {
                 let ASTStatementKind::Function { variable, arguments, block, .. } = method.kind else {
                     unreachable!()
@@ -536,10 +543,6 @@ fn translate_statement(statement: ASTStatement, context: &mut Context) -> Langua
                     end: method.end
                 });
             }
-
-            let constructor_info = context.exit_frame();
-
-            class_info.methods.insert(class_name.value.clone(), constructor_info);
 
             for method in static_methods {
                 let ASTStatementKind::Function { variable, arguments, block, .. } = method.kind else {
@@ -633,7 +636,10 @@ fn translate_expression(mut expression: Expression, context: &mut Context) -> La
                         panic!()
                     };
 
-                    let variable_ref = context.get(value).ok_or_else(|| LanguageError::from(TranslatorError::UnknownVariable(value.clone())))?;
+                    let variable_ref = match context.get(value) {
+                      Some(variable_ref) => variable_ref,
+                      None => VariableRef { kind: VariableKind::Global, name: Some(value.clone()), slot: 0, depth: 0, start: 0, end: 0 } 
+                    };
 
                     return Ok(ExpressionKind::Variable(variable_ref).into_expression(expression.start, expression.end));
                 }
@@ -646,8 +652,11 @@ fn translate_expression(mut expression: Expression, context: &mut Context) -> La
                     context.enter_frame();
                     context.enter_scope(ScopeKind::Function);
                     context.set(&variable.value);
-                    // context.set("self");
-                    context.set("0_self");
+
+                    if !arguments.first().map(|argument| matches!(argument.variable.value, "self")).unwrap_or(false) {
+                        context.set("0_self");
+                    }
+
                     let inner_arguements: Vec<VariableRef> = arguments.iter().map(|arg| context.set(&arg.variable.value)).collect();
                     let block = translate_block(block, context)?;
                     context.exit_scope();
@@ -745,10 +754,7 @@ fn translate_expression(mut expression: Expression, context: &mut Context) -> La
             }
         }
         ExpressionKind::Call { callee, arguments } => {
-            let callee = match translate_expression(*callee.clone(), context) {
-                Ok(expr) => expr,
-                Err(_) => *callee.clone(),
-            };
+            let callee = translate_expression(*callee.clone(), context)?;
             
             let mut inner_arguments: Vec<Expression> = vec![];
 

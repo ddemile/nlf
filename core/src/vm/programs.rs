@@ -78,7 +78,7 @@ pub fn run_test_program() {
                 Value::Int(69420)
             ],
             strings: vec![],
-            functions: vec![Function { module_id: None, argument_count: 0, local_count: 0, code_offset: 3, upvalue_descriptors: vec![], locals: vec![] }],
+            functions: vec![Function { module_id: None, argument_count: 0, local_count: 0, code_offset: 3, upvalue_descriptors: vec![], locals: vec![], captures_self: false }],
             exports: HashMap::new(),
             imports: vec![]
         }

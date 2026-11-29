@@ -1,17 +1,9 @@
 use std::collections::HashMap;
 use std::fs;
-use std::pin::Pin;
-use std::str::FromStr;
-use std::sync::Arc;
 
-use nlf_core::analysis::{self, Symbol, SymbolIndex, SymbolKind};
-use nlf_core::lexer::TokenKind;
-use nlf_core::loader::{self, ModuleKind};
-use nlf_core::parser::{FunctionType, Type, TypeArena, TypeId};
-use nlf_core::stdlib::{CoreModules, FUNCTION_TABLE};
-use nlf_core::type_experiments::{ProgramContext, TypeAllocator, stringify_symbol};
-use nlf_core::{explorer, lexer, parser, stdlib, translator};
-use parking_lot::Mutex;
+use nlf_core::stdlib::CoreModules;
+use nlf_core::type_experiments::{ProgramContext, TypeAllocator};
+use nlf_core::{lexer, parser, translator};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::RwLock;
@@ -464,7 +456,7 @@ impl LanguageServer for Backend {
 
         let contents = self.get_file_contents(&uri).await;
 
-        let source = line_to_source(&contents, position);
+        let _source = line_to_source(&contents, position);
 
         let Ok(tokens) = nlf_core::lexer::lex(contents) else {
             return Ok(None)
@@ -482,7 +474,7 @@ impl LanguageServer for Backend {
             namespace
         };
 
-        let Ok((typed_ast, mut collector)) = nlf_core::type_experiments::type_program(ast, &mut context) else {
+        let Ok((typed_ast, _collector)) = nlf_core::type_experiments::type_program(ast, &mut context) else {
             return Ok(None)
         };
 
