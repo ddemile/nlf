@@ -1134,16 +1134,6 @@ pub fn execute(loader: LoaderRef, modules: Vec<ModuleData>, excution_info: Execu
     assert!(vm.stack.0.len() == 0, "Stack is not empty")
 }
 
-pub fn run_main(entry_point: EntryPoint) -> LanguageResult<()> {
-    let _modules = vec![
-        entry_point.module
-    ];
-
-    // execute(modules, entry_point.execution_info);
-
-    Ok(())
-}
-
 pub fn create_vm(entry_point: EntryPoint, loader: Weak<RefCell<Loader>>) -> VM {
     let mut locals = Vec::new();
     locals.resize(entry_point.execution_info.local_count, Local::Value(Value::Void));

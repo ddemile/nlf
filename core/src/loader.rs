@@ -48,7 +48,7 @@ pub struct Module {
 }
 
 pub struct Loader {
-    pub(crate) vm: Rc<RefCell<VM>>,
+    pub vm: Rc<RefCell<VM>>,
     pub(crate) modules: HashMap<String, Module>,
     pub(crate) resolver: Rc<dyn ModuleResolver>
 }
@@ -145,12 +145,6 @@ impl LoaderRef {
         
         drop(loader);
     
-        if cfg!(not(target_arch = "wasm32")) {
-            let start = Instant::now();
-            vm::run(&mut vm.borrow_mut());
-            println!("{:2?}", start.elapsed())
-        } else {
-            vm::run(&mut vm.borrow_mut());
-        }
+        vm::run(&mut vm.borrow_mut());
     }
 }
