@@ -88,20 +88,22 @@ impl RuntimeProtoype {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Class {
+    pub name: String,
     pub static_fields: IndexMap<String, Value>,
     pub constructor_id: HeapIndex,
     pub prototype: RuntimeProtoype
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct NativeFunction {
+    pub name: String,
     pub func: NativeFunctionType,
     pub pass_self: bool,
     pub self_value: Option<Value>
 }
 
 impl NativeFunction {
-    pub fn call(self, context: VMContext) -> LanguageResult<()> {
+    pub fn call(&self, context: VMContext) -> LanguageResult<()> {
         (self.func)(context)
     }
 }
@@ -118,5 +120,5 @@ pub trait AbstractHeap {
     fn get_array(&self, array_id: usize) -> &Array;
     fn get_array_mut(&mut self, array_id: usize) -> &mut Array;
     fn get_class(&self, class_id: usize) -> &Class;
-    fn get_native_function(&self, native_function_id: usize) -> NativeFunction;
+    fn get_native_function(&self, native_function_id: usize) -> &NativeFunction;
 }

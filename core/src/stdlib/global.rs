@@ -44,6 +44,7 @@ fn binding(name: String, context: VMContext) -> LanguageResult<Value> {
 
     for (key, value) in module_map {
         let function_id = context.heap().allocate_native_function(NativeFunction {
+            name: key.to_string(),
             func: value,
             pass_self: false,
             self_value: None
@@ -109,6 +110,7 @@ fn addon(path: String, context: VMContext) -> LanguageResult<Value> {
         use nlf_shared::vm::NativeFunction;
 
         let func = Value::Native(context.heap().allocate_native_function(NativeFunction {
+            name: name.clone(),
             func: function,
             pass_self: false,
             self_value: None

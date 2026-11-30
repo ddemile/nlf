@@ -89,12 +89,25 @@ impl ValueUtils {
             Value::Int(value) => format!("{value}"),
             Value::Bool(value) => format!("{value}"),
             Value::Closure(_) => format!("fn() {{ TODO }}"),
-            Value::Native(_) => format!("fn() {{ native code }}"),
+            Value::Native(native_function_id) => {
+                let native_function = heap.get_native_function(*native_function_id);
+
+                format!("fn {}() {{ native code }}", native_function.name)
+            },
             Value::Object(object_id) => {
-                let object = &heap.get_object(*object_id).map;
-                format::format_object(object, heap, FormatOptions {
-                    space: if object.len() > 1 { Some(2) } else { None }
-                })
+                let object = heap.get_object(*object_id);
+                
+                let mut formatted_object = format::format_object(&object.map, heap, FormatOptions {
+                    space: if object.map.len() > 1 { Some(2) } else { None }
+                });
+                
+                if let Some(class_id) = object.class_id {
+                    let class = heap.get_class(class_id);
+
+                    formatted_object = format!("{} {formatted_object}", class.name)
+                }
+
+                formatted_object
             },
             Value::Array(array_id) => {
                 let array = &heap.get_array(*array_id).vec;
@@ -103,8 +116,16 @@ impl ValueUtils {
                     space: if array.len() > 1 { Some(2) } else { None }
                 })
             },
-            Value::Class(_) => format!("class {{}}"),
-            Value::Prototype(_) => format!("Prototype {{}}"),
+            Value::Class(class_id) => {
+                let class = heap.get_class(*class_id);
+                
+                format!("[class {}]", class.name)
+            },
+            Value::Prototype(class_id) => {
+                let class = heap.get_class(*class_id);
+
+                format!("{}Prototype {{}}", class.name)
+            },
             Value::Void => format!("Void"),
         }
     }
@@ -119,7 +140,11 @@ impl ValueUtils {
             Value::Native(_) => format!("{color_black}{}{color_reset}", Self::to_string(value, heap)),
             Value::Object(_) => Self::to_string(value, heap),
             Value::Array(_) => Self::to_string(value, heap),
-            Value::Class(_) => Self::to_string(value, heap),
+            Value::Class(class_id) => {
+                let class = heap.get_class(*class_id);
+                
+                format!("{color_blue}class{color_reset} {color_green}{}{color_reset} {{}}", class.name)
+            },
             Value::Prototype(_) => Self::to_string(value, heap),
             Value::Void => Self::to_string(value, heap),
         }
@@ -149,7 +174,7 @@ impl ValueUtils {
         let methods = prototype.methods.iter().map(|(name, func)| {
             let value = match func {
                 Method::BuiltIn(native_function) => {
-                    let function_id = heap.allocate_native_function(*native_function);
+                    let function_id = heap.allocate_native_function(native_function.clone());
 
                     Value::Native(function_id)
                 }
@@ -164,7 +189,7 @@ impl ValueUtils {
         let operators = prototype.operators.iter().map(|func| {
             let value = func.as_ref().map(|func| match func {
                 Method::BuiltIn(native_function) => {
-                    let function_id = heap.allocate_native_function(*native_function);
+                    let function_id = heap.allocate_native_function(native_function.clone());
 
                     Value::Native(function_id)
                 }
@@ -182,6 +207,7 @@ impl ValueUtils {
         };
 
         let class = Class {
+            name: class_name.to_string(),
             constructor_id: 0,
             static_fields: Default::default(),
             prototype: runtime_prototype.clone()
@@ -385,8 +411,8 @@ impl AbstractHeap for Heap {
     }
 
     #[inline(always)]
-    fn get_native_function(&self, native_function_id: usize) -> NativeFunction {
-        self.native_functions[native_function_id]
+    fn get_native_function(&self, native_function_id: usize) -> &NativeFunction {
+        &self.native_functions[native_function_id]
     }
 }
 
@@ -784,7 +810,7 @@ pub fn step(vm: &mut VM) -> bool {
                         vm: NonNull::new(vm_ptr).unwrap()
                     };
 
-                    let native_function = vm.heap.native_functions[function_id];
+                    let native_function = &vm.heap.native_functions[function_id];
 
                     if let Some(self_value) = native_function.self_value && native_function.pass_self {
                         stack.push(self_value);
@@ -921,7 +947,14 @@ pub fn step(vm: &mut VM) -> bool {
                 panic!("Tried to build a class using a non-closure constructor")
             };
 
+            let Value::String(string_id) = stack.pop() else {
+                panic!("Tried to build a class using a non-closure constructor")
+            };
+
+            let class_name = vm.heap.get_string(string_id);
+
             let class_id = vm.heap.allocate_class(Class {
+                name: class_name.to_string(),
                 static_fields: IndexMap::new(),
                 constructor_id,
                 prototype: RuntimeProtoype::default()
@@ -943,7 +976,7 @@ pub fn step(vm: &mut VM) -> bool {
                         if let Some(value) = object.get(property) {
                             stack.push(*value);
                             return false;
-                        } 
+                        }
                         
                         let Some(class_id) = object.class_id else {
                             panic!("This object is not linked to class")
@@ -1126,7 +1159,7 @@ pub struct ExecutionInfo {
 
 fn create_globals() -> Vec<NativeFunction> {
     let function_table = stdlib::FUNCTION_TABLE.lock();
-    function_table.values().map(|function| NativeFunction { func: *function, pass_self: false, self_value: None }).collect()
+    function_table.iter().map(|(name, function)| NativeFunction { name: name.to_string(), func: *function, pass_self: false, self_value: None }).collect()
 }
 
 pub fn execute(loader: LoaderRef, modules: Vec<ModuleData>, excution_info: ExecutionInfo) {
@@ -1299,7 +1332,7 @@ impl AbstractVMContext for VMContext {
                 Ok(vm.stack.pop())
             }
             Value::Native(function_id) => {
-                let native_function = vm.heap.native_functions[*function_id];
+                let native_function = &vm.heap.native_functions[*function_id];
 
                 for argument in arguments.into_iter().rev() {
                     vm.stack.push(argument);

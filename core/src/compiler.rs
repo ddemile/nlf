@@ -593,6 +593,7 @@ pub fn compile_statement(statement: &IRStatement, compiler: &mut Compiler) {
 
             let function_id = compiler.end_function();
 
+            compiler.string_constant(class_name);
             compiler.emit(Op::MakeClosure(FunctionRef::Id(FunctionId(function_id))));
             compiler.emit(Op::BuildClass);
             store_variable_ref(variable, compiler);

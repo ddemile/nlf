@@ -320,6 +320,7 @@ pub fn prototype(input: TokenStream) -> TokenStream {
     for (method_name, function_ident, pass_self) in methods {
         registrations.push(quote! {
             let native_function = nlf_shared::vm::NativeFunction {
+                name: #method_name.to_string(),
                 func: #function_ident,
                 pass_self: #pass_self,
                 self_value: None
@@ -349,6 +350,7 @@ pub fn prototype(input: TokenStream) -> TokenStream {
 
         registrations.push(quote! {
             let native_function = nlf_shared::vm::NativeFunction {
+                name: "operator".into(),
                 func: #function_ident,
                 pass_self: false,
                 self_value: None
