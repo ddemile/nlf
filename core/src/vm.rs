@@ -277,6 +277,13 @@ pub struct Heap {
 }
 
 impl Heap {
+    pub fn new() -> Self {
+        Self {
+            native_functions: create_globals(),
+            ..Default::default()
+        }
+    }
+
     #[inline(always)]
     pub fn allocate_closure(&mut self, closure: Closure) -> usize {
         let id = self.closures.len();
@@ -1180,10 +1187,7 @@ pub fn execute(loader: LoaderRef, modules: Vec<ModuleData>, excution_info: Execu
         stack: ValueStack::new(),
         frames,
         modules,
-        heap: Heap {
-            native_functions: create_globals(),
-            ..Default::default()
-        },
+        heap: Heap::new(),
         loader: Rc::downgrade(&loader.0)
     };
 
@@ -1210,10 +1214,7 @@ pub fn create_vm(entry_point: EntryPoint, loader: Weak<RefCell<Loader>>) -> VM {
         stack: ValueStack::new(),
         frames,
         modules: vec![entry_point.module],
-        heap: Heap {
-            native_functions: create_globals(),
-            ..Default::default()
-        },
+        heap: Heap::new(),
         loader
     };
 

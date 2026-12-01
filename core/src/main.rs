@@ -90,7 +90,7 @@ async fn main() {
                                 import: None
                             }
                         ];
-                        vm.heap = Default::default();
+                        vm.heap = Heap::new();
                     }
                     let start = Instant::now();
                     loader.run_main();
