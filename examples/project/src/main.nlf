@@ -1,1 +1,31 @@
-print("Hello World!")
+class Account {
+    private username = ""
+    private balance = 0
+
+    Account(username: string, balance: number) {
+        self.username = username
+        self.balance = balance
+    }
+
+    fn deposit(self, amount: number): void {
+        self.balance += amount
+    }
+
+    fn withdraw(self, amount: number): void {
+        self.balance -= amount
+    }
+
+    fn get_balance(self): number {
+        return self.balance
+    }
+}
+
+let account = Account("user", 1000)
+
+account.deposit(500)
+
+account.withdraw(200)
+
+let balance = account.get_balance()
+
+print(balance)

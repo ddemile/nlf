@@ -815,7 +815,12 @@ pub fn compile_expression(expression: &Expression, usage: ValueUsage, compiler: 
 
             match &left.kind {
                 ExpressionKind::Variable(var_ref) => {
-                    if matches!(left.kind, ExpressionKind::Variable(_)) && matches!(right.kind, ExpressionKind::Literal { r#type: LiteralExpressionKind::Literal, value: Literal::Number(1.0) }) {
+                    if (
+                        matches!(left.kind, ExpressionKind::Variable(_)) &&
+                        matches!(right.kind, ExpressionKind::Literal { r#type: LiteralExpressionKind::Literal, value: Literal::Number(1.0) }) &&
+                        matches!(operator, TokenKind::PlusEqual) &&
+                        var_ref.depth == 0
+                    ) {
                         let ExpressionKind::Variable(VariableRef { slot, .. }) = left.kind else {
                             unreachable!()
                         };
